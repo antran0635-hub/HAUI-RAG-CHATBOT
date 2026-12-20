@@ -1,226 +1,729 @@
-"""Nhiệm vụ 3: chia bản ghi trang (haui_documents.json) thành chunk cho vector DB.
 
-- Văn bản thường: nối các dòng bị PDF ngắt cứng, rồi chia đệ quy theo đoạn -> dòng -> câu -> từ.
-  Mỗi chunk dài tối đa CHUNK_SIZE ký tự, trong đó có tối đa OVERLAP ký tự lặp lại từ cuối chunk trước.
-- Bảng Markdown: gom theo HÀNG (không bao giờ cắt đôi một hàng); dòng tiêu đề bảng được
-  lặp lại ở đầu mỗi chunk để các con số luôn đi kèm tên cột. Phần tiêu đề không tính vào CHUNK_SIZE.
-- Mỗi chunk có thêm dòng ngữ cảnh "[tên tài liệu - trang N]" để embedding biết đó là năm nào, văn bản nào.
 """
+Nhiệm vụ 3: Chia bản ghi trang thành các chunk cho vector DB.
+
+- Văn bản thường: chia theo đoạn, dòng, câu và từ.
+- Các chunk văn bản có overlap với chunk trước.
+- Bảng Markdown: chia theo hàng, không cắt đôi hàng.
+- Tiêu đề bảng được lặp lại trong các chunk.
+- Mỗi chunk có dòng ngữ cảnh tên tài liệu và số trang.
+"""
+
 import json
 import re
 from collections import Counter
 from pathlib import Path
 
+
+# =========================
+# 1. CẤU HÌNH
+# =========================
+
 IN_PATH = Path("data/processed/haui_documents.json")
 OUT_PATH = Path("data/processed/chunks/haui_chunks.json")
 
-CHUNK_SIZE = 400  # ký tự (phần nội dung, chưa tính dòng ngữ cảnh và tiêu đề bảng)
-OVERLAP = 50      # ký tự gối đầu giữa các chunk văn bản
-MIN_CHARS = 20    # chunk ngắn hơn mức này bị bỏ (rác như số trang)
+CHUNK_SIZE = 400
+OVERLAP = 50
+MIN_CHARS = 20
 
-SEPARATORS = ["\n\n", "\n", ". ", "; ", ", ", " "]
-SEPARATOR_ROW = re.compile(r"\|[\s:\-|]+\|")
+# Thứ tự ưu tiên vị trí ngắt văn bản
+SEPARATORS = [
+    "\n\n",
+    "\n",
+    ". ",
+    "; ",
+    ", ",
+    " "
+]
 
-
-# ---------- chia văn bản thường ----------
-
-def _units(text, size, seps, tail=""):
-    """Trả về list[(đoạn, dấu_phân_cách_đứng_sau)], mỗi đoạn dài <= size."""
-    if len(text) <= size:
-        return [(text, tail)]
-    if not seps:  # chuỗi quá dài không có dấu cách (ví dụ URL): cắt cứng
-        return [
-            (text[i:i + size], "" if i + size < len(text) else tail)
-            for i in range(0, len(text), size)
-        ]
-    sep = seps[0]
-    if sep not in text:
-        return _units(text, size, seps[1:], tail)
-
-    keep = sep.rstrip() if sep.strip() else ""  # giữ lại dấu câu: ". " -> "."
-    parts = text.split(sep)
-    out = []
-    for i, part in enumerate(parts):
-        last = i == len(parts) - 1
-        piece = part + ("" if last else keep)
-        if not piece.strip():
-            continue
-        out.extend(_units(piece, size, seps[1:], tail if last else sep[len(keep):]))
-    return out
-
-
-def _length(items):
-    return sum(len(t) for t, _ in items) + sum(len(s) for _, s in items[:-1])
-
-
-def _join(items):
-    return "".join(t + s for t, s in items[:-1]) + items[-1][0]
-
-
-def _pack(units, size):
-    """Gom các đoạn nhỏ thành chunk <= size ký tự (chưa gối đầu)."""
-    chunks, cur = [], []
-    for unit in units:
-        if cur and _length(cur + [unit]) > size:
-            chunks.append(_join(cur).strip())
-            cur = []
-        cur.append(unit)
-    if cur:
-        chunks.append(_join(cur).strip())
-    return [c for c in chunks if c]
-
-
-def _tail(text, n):
-    """Lấy khoảng n ký tự cuối của text, bắt đầu từ đầu một từ nguyên vẹn."""
-    if len(text) <= n:
-        return text
-    tail = text[-n:]
-    if not text[-n - 1].isspace():  # đang cắt giữa từ -> bỏ phần từ dở
-        cut = tail.find(" ")
-        tail = tail[cut + 1:] if cut != -1 else ""
-    return tail.strip()
-
-
-def split_text(text, size=CHUNK_SIZE, overlap=OVERLAP):
-    """Chunk <= size ký tự, trong đó đã gồm tối đa `overlap` ký tự lặp lại từ chunk trước."""
-    body = size - overlap - 1  # trừ 1 ký tự cho dấu cách nối phần gối đầu với chunk
-    chunks = _pack(_units(text.strip(), body, SEPARATORS), body)
-    out = chunks[:1]
-    for prev, cur in zip(chunks, chunks[1:]):
-        tail = _tail(prev, overlap)
-        out.append(f"{tail} {cur}" if tail else cur)
-    return out
-
-
-STRUCTURE = re.compile(
-    r"\s*(\*\*|_\*|#|>|\||[-+*•]\s|\d+[.)]\s|[a-zđ][.)]\s|Điều\s+\d+|Chương\s+[IVXLC\d]+|Mục\s+\d+)"
-)
 SENTENCE_END = (".", ";", ":", "!", "?")
 
 
-def unwrap(text):
-    """PDF ngắt dòng cứng ~80 ký tự giữa câu: nối các dòng bị ngắt lại thành đoạn liền."""
-    out = []
-    for line in text.split("\n"):
-        if (
-            out
-            and line.strip()
-            and out[-1].strip()
-            and not out[-1].rstrip().endswith(SENTENCE_END)
-            and not STRUCTURE.match(line)
-        ):
-            out[-1] = out[-1].rstrip() + " " + line.strip()
-        else:
-            out.append(line)
-    return "\n".join(out)
+# =========================
+# 2. CHUẨN HÓA VĂN BẢN
+# =========================
+
+def clean_text(text: str) -> str:
+    """Chuẩn hóa văn bản trước khi chia chunk."""
+
+    text = text.replace("\u00a0", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+
+    return text.strip()
 
 
-# ---------- chia bảng Markdown ----------
+def unwrap(text: str) -> str:
+    """
+    Nối các dòng bị PDF ngắt cứng.
+    Giữ nguyên các dòng tiêu đề, danh sách và bảng.
+    """
 
-def first_cell(row):
-    return row.strip().strip("|").split("|")[0].strip()
+    output = []
 
+    structure = re.compile(
+        r"^\s*(\*\*|_\*|#|>|"
+        r"\||[-+*•]\s|"
+        r"\d+[.)]\s|"
+        r"[a-zđ][.)]\s|"
+        r"Điều\s+\d+|"
+        r"Chương\s+[IVXLC\d]+|"
+        r"Mục\s+\d+)",
+        re.IGNORECASE
+    )
 
-def looks_like_header(row):
-    """Hàng dữ liệu bắt đầu bằng số thứ tự; hàng tiêu đề thì không."""
-    return not re.match(r"\d", first_cell(row))
-
-
-def is_separator(line):
-    return bool(SEPARATOR_ROW.fullmatch(line.strip())) and "-" in line
-
-
-def split_blocks(text):
-    """Tách trang thành các khối ('text', str) hoặc ('table', [dòng])."""
-    blocks, buf, kind = [], [], None
     for line in text.splitlines():
-        k = "table" if line.lstrip().startswith("|") else "text"
-        if buf and k != kind:
-            blocks.append((kind, buf))
-            buf = []
-        kind = k
-        buf.append(line)
-    if buf:
-        blocks.append((kind, buf))
-    return [(k, b if k == "table" else "\n".join(b)) for k, b in blocks]
+
+        current = line.strip()
+
+        if not current:
+            output.append("")
+            continue
+
+        if (
+            output
+            and output[-1].strip()
+            and not output[-1].rstrip().endswith(SENTENCE_END)
+            and not structure.match(current)
+        ):
+            output[-1] = output[-1].rstrip() + " " + current
+
+        else:
+            output.append(current)
+
+    return "\n".join(output)
 
 
-def split_table(lines, carried_header, size=CHUNK_SIZE):
-    """Trả về (danh sách chunk, tiêu đề dùng cho các bảng tiếp theo)."""
-    lines = [l for l in lines if l.strip()]
-    header, rows = None, lines
+# =========================
+# 3. TÌM VỊ TRÍ NGẮT
+# =========================
+
+def find_cut(text: str, limit: int) -> int:
+    """
+    Tìm vị trí ngắt tốt nhất trong giới hạn limit.
+
+    Ưu tiên:
+    đoạn -> dòng -> câu -> dấu phẩy -> khoảng trắng.
+    """
+
+    if len(text) <= limit:
+        return len(text)
+
+    if limit <= 0:
+        return 0
+
+    window = text[:limit + 1]
+
+    for separator in SEPARATORS:
+
+        position = window.rfind(separator)
+
+        if position > 0:
+            cut = position + len(separator)
+
+            # Không để chunk quá giới hạn
+            if cut <= limit:
+                return cut
+
+    # Không tìm được dấu phân cách: cắt cứng
+    return limit
+
+
+# =========================
+# 4. LẤY PHẦN OVERLAP
+# =========================
+
+def get_overlap(text: str, size: int = OVERLAP) -> str:
+    """Lấy phần cuối chunk trước để đưa sang chunk sau."""
+
+    if size <= 0 or not text:
+        return ""
+
+    if len(text) <= size:
+        return text.strip()
+
+    tail = text[-size:]
+
+    # Không bắt đầu overlap giữa một từ
+    first_space = re.search(r"\s", tail)
+
+    if first_space:
+        tail = tail[first_space.end():]
+
+    else:
+        tail = ""
+
+    return tail.strip()
+
+
+# =========================
+# 5. CHIA VĂN BẢN THƯỜNG
+# =========================
+
+def split_text(
+    text: str,
+    size: int = CHUNK_SIZE,
+    overlap: int = OVERLAP
+):
+    """
+    Chia văn bản thành các chunk.
+
+    Mỗi chunk không vượt quá size ký tự.
+    Overlap chỉ được thêm từ chunk thứ hai.
+    """
+
+    if size <= 0:
+        raise ValueError("CHUNK_SIZE phải lớn hơn 0.")
+
+    if overlap < 0 or overlap >= size:
+        raise ValueError(
+            "OVERLAP phải >= 0 và nhỏ hơn CHUNK_SIZE."
+        )
+
+    text = clean_text(text)
+
+    if not text:
+        return []
+
+    chunks = []
+    remaining = text
+    previous_tail = ""
+
+    while remaining:
+
+        prefix = previous_tail
+
+        # Dành chỗ cho phần overlap và dấu cách
+        separator_len = 1 if prefix else 0
+        available = size - len(prefix) - separator_len
+
+        if available <= 0:
+            prefix = ""
+            available = size
+
+        # Nếu phần còn lại vừa với giới hạn
+        if len(remaining) <= available:
+
+            chunk = (
+                f"{prefix} {remaining}"
+                if prefix else remaining
+            ).strip()
+
+            if chunk:
+                chunks.append(chunk)
+
+            break
+
+        # Tìm vị trí ngắt phù hợp
+        cut = find_cut(remaining, available)
+
+        if cut <= 0:
+            cut = available
+
+        content = remaining[:cut].strip()
+        remaining = remaining[cut:].strip()
+
+        chunk = (
+            f"{prefix} {content}"
+            if prefix else content
+        ).strip()
+
+        if chunk:
+            chunks.append(chunk)
+
+        # Tạo overlap cho chunk tiếp theo
+        previous_tail = get_overlap(chunk, overlap)
+
+    return chunks
+
+
+# =========================
+# 6. TÁCH VĂN BẢN VÀ BẢNG
+# =========================
+
+def split_blocks(text: str):
+    """
+    Tách nội dung thành các khối:
+    ('text', nội dung văn bản)
+    ('table', danh sách các dòng bảng)
+    """
+
+    blocks = []
+    buffer = []
+    current_kind = None
+
+    for line in text.splitlines():
+
+        kind = (
+            "table"
+            if line.lstrip().startswith("|")
+            else "text"
+        )
+
+        if buffer and kind != current_kind:
+
+            if current_kind == "table":
+                blocks.append((current_kind, buffer))
+            else:
+                blocks.append(
+                    (current_kind, "\n".join(buffer))
+                )
+
+            buffer = []
+
+        current_kind = kind
+        buffer.append(line)
+
+    if buffer:
+
+        if current_kind == "table":
+            blocks.append((current_kind, buffer))
+        else:
+            blocks.append(
+                (current_kind, "\n".join(buffer))
+            )
+
+    return blocks
+
+
+# =========================
+# 7. KIỂM TRA DÒNG PHÂN CÁCH
+# =========================
+
+def is_separator(line: str) -> bool:
+    """Kiểm tra dòng phân cách trong bảng Markdown."""
+
+    cells = line.strip().strip("|").split("|")
+
+    if len(cells) < 2:
+        return False
+
+    return all(
+        re.fullmatch(r"\s*:?-{3,}:?\s*", cell)
+        is not None
+        for cell in cells
+    )
+
+
+# =========================
+# 8. XÁC ĐỊNH SỐ CỘT BẢNG
+# =========================
+
+def column_count(row: str) -> int:
+    """Đếm số cột của một hàng Markdown."""
+
+    return len(row.strip().strip("|").split("|"))
+
+
+# =========================
+# 9. CHIA BẢNG MARKDOWN
+# =========================
+
+def split_table(
+    lines,
+    carried_header=None,
+    size=CHUNK_SIZE
+):
+    """
+    Chia bảng theo hàng.
+
+    Không cắt đôi một hàng.
+    Tiêu đề được lặp lại trong từng chunk.
+
+    Trả về:
+    - Danh sách chunk bảng.
+    - Tiêu đề bảng để dùng cho trang kế tiếp.
+    """
+
+    lines = [
+        line.strip()
+        for line in lines
+        if line.strip()
+    ]
+
+    if not lines:
+        return [], None
+
+    header = None
+    rows = lines
+
+    # Trường hợp có tiêu đề và dòng phân cách
     if len(lines) >= 2 and is_separator(lines[1]):
-        if looks_like_header(lines[0]):
-            header, rows = [lines[0], lines[1]], lines[2:]
-        else:  # trang nối tiếp: hàng đầu thực ra là dữ liệu
-            rows = [lines[0]] + lines[2:]
-    if header is None and carried_header and rows:
-        if carried_header[0].count("|") == rows[0].count("|"):
-            header = carried_header  # mượn tiêu đề của bảng trang trước
 
-    chunks, group, group_len = [], [], 0
+        header = [lines[0], lines[1]]
+        rows = lines[2:]
+
+    # Trường hợp bảng nối tiếp từ trang trước
+    elif carried_header:
+
+        if column_count(carried_header[0]) == column_count(lines[0]):
+            header = carried_header
+
+    chunks = []
+    group = []
+    group_length = 0
+
     for row in rows:
-        if group and group_len + len(row) + 1 > size:
-            chunks.append("\n".join((header or []) + group))
-            group, group_len = [], 0
+
+        row_length = len(row) + 1
+
+        # Hàng quá dài: vẫn giữ nguyên hàng
+        # Không cắt đôi hàng bảng
+        if group and group_length + row_length > size:
+
+            content = "\n".join(group)
+
+            if header:
+                content = "\n".join(header) + "\n" + content
+
+            chunks.append(content)
+
+            group = []
+            group_length = 0
+
         group.append(row)
-        group_len += len(row) + 1
+        group_length += row_length
+
     if group:
-        chunks.append("\n".join((header or []) + group))
-    return chunks, (header or carried_header)
+
+        content = "\n".join(group)
+
+        if header:
+            content = "\n".join(header) + "\n" + content
+
+        chunks.append(content)
+
+    # Chỉ giữ header nếu đã nhận diện được tiêu đề
+    return chunks, header
 
 
-# ---------- chạy toàn bộ ----------
+# =========================
+# 10. KIỂM TRA DỮ LIỆU ĐẦU VÀO
+# =========================
+
+def validate_documents(docs):
+    """Kiểm tra cấu trúc dữ liệu JSON đầu vào."""
+
+    if not isinstance(docs, list):
+        raise ValueError(
+            "Dữ liệu đầu vào phải là một danh sách."
+        )
+
+    required_fields = {
+        "id",
+        "source",
+        "title",
+        "doc_type",
+        "year",
+        "page",
+        "text"
+    }
+
+    seen_ids = set()
+
+    for index, doc in enumerate(docs):
+
+        if not isinstance(doc, dict):
+            raise ValueError(
+                f"Bản ghi thứ {index} không phải object."
+            )
+
+        missing = required_fields - doc.keys()
+
+        if missing:
+            raise ValueError(
+                f"Bản ghi thứ {index} thiếu trường: {missing}"
+            )
+
+        if not isinstance(doc["text"], str):
+            raise ValueError(
+                f"Bản ghi {doc['id']} có text không hợp lệ."
+            )
+
+        if not doc["id"] or not doc["source"]:
+            raise ValueError(
+                f"Bản ghi thứ {index} thiếu ID hoặc source."
+            )
+
+        if doc["id"] in seen_ids:
+            raise ValueError(
+                f"ID tài liệu bị trùng: {doc['id']}"
+            )
+
+        seen_ids.add(doc["id"])
+
+
+# =========================
+# 11. TẠO CHUNK CHO MỘT TRANG
+# =========================
+
+def process_document(doc, carried_header=None):
+    """Chuyển một bản ghi trang thành danh sách chunk."""
+
+    context = (
+        f"[{doc['title']} - trang {doc['page']}]"
+    )
+
+    pieces = []
+    header = carried_header
+
+    blocks = split_blocks(doc["text"])
+
+    for block_index, (kind, content) in enumerate(blocks):
+
+        if kind == "table":
+
+            table_chunks, detected_header = split_table(
+                content,
+                carried_header=header
+            )
+
+            pieces.extend(
+                ("table", chunk)
+                for chunk in table_chunks
+            )
+
+            # Cập nhật tiêu đề bảng
+            header = detected_header
+
+        else:
+
+            # Văn bản xen giữa các bảng có thể là nội dung
+            # khác, không nên tự động dùng header cũ cho bảng sau.
+            header = None
+
+            if content.strip():
+
+                text = unwrap(content)
+
+                text_chunks = split_text(text)
+
+                pieces.extend(
+                    ("text", chunk)
+                    for chunk in text_chunks
+                )
+
+    output = []
+
+    for kind, body in pieces:
+
+        body = body.strip()
+
+        if len(body) < MIN_CHARS:
+            continue
+
+        # Độ dài nội dung chính, chưa tính context
+        content_length = len(body)
+
+        output.append({
+            "doc_id": doc["id"],
+            "source": doc["source"],
+            "title": doc["title"],
+            "doc_type": doc["doc_type"],
+            "year": doc["year"],
+            "page": doc["page"],
+            "kind": kind,
+            "n_chars": content_length,
+            "text": f"{context}\n{body}"
+        })
+
+    # Đánh lại index liên tục sau khi lọc
+    for index, chunk in enumerate(output):
+
+        chunk["chunk_index"] = index
+
+        chunk["chunk_id"] = (
+            f"{doc['id']}_c{index}"
+        )
+
+    return output, header
+
+
+# =========================
+# 12. CHẠY TOÀN BỘ TÀI LIỆU
+# =========================
 
 def main():
-    docs = json.loads(IN_PATH.read_text(encoding="utf-8"))
-    chunks_out, dropped = [], 0
-    carried, current_source = None, None
+
+    if not IN_PATH.is_file():
+        raise FileNotFoundError(
+            f"Không tìm thấy file đầu vào: {IN_PATH}"
+        )
+
+    docs = json.loads(
+        IN_PATH.read_text(encoding="utf-8")
+    )
+
+    validate_documents(docs)
+
+    chunks_out = []
+
+    current_source = None
+    carried_header = None
+    previous_page = None
+
+    failed = 0
 
     for doc in docs:
-        if doc["source"] != current_source:  # sang tài liệu mới thì bỏ tiêu đề bảng cũ
-            carried, current_source = None, doc["source"]
-        context = f"[{doc['title']} - trang {doc['page']}]"
 
-        pieces = []  # (loại, nội dung)
-        for kind, content in split_blocks(doc["text"]):
-            if kind == "table":
-                table_chunks, carried = split_table(content, carried)
-                pieces.extend(("table", c) for c in table_chunks)
-            elif content.strip():
-                pieces.extend(("text", c) for c in split_text(unwrap(content)))
+        source = doc["source"]
+        page = doc["page"]
 
-        for idx, (kind, body) in enumerate(pieces):
-            if len(body.strip()) < MIN_CHARS:
-                dropped += 1
-                continue
-            chunks_out.append({
-                "chunk_id": f"{doc['id']}_c{idx}",
-                "doc_id": doc["id"],
-                "source": doc["source"],
-                "title": doc["title"],
-                "doc_type": doc["doc_type"],
-                "year": doc["year"],
-                "page": doc["page"],
-                "kind": kind,
-                "chunk_index": idx,
-                "n_chars": len(body),
-                "text": f"{context}\n{body}",
-            })
+        # Sang tài liệu mới thì xóa header cũ
+        if source != current_source:
 
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    OUT_PATH.write_text(json.dumps(chunks_out, ensure_ascii=False, indent=2), encoding="utf-8")
+            carried_header = None
+            previous_page = None
+            current_source = source
 
-    sizes = [c["n_chars"] for c in chunks_out]
-    print(f"Đã ghi {len(chunks_out)} chunk -> {OUT_PATH} (bỏ {dropped} chunk quá ngắn)")
-    print("Theo loại:", dict(Counter(c["kind"] for c in chunks_out)))
-    print("Theo tài liệu:")
-    for source, n in Counter(c["source"] for c in chunks_out).items():
-        print(f"  {source}: {n} chunk")
-    print(f"Độ dài nội dung: trung bình {sum(sizes) // len(sizes)}, lớn nhất {max(sizes)} ký tự")
-    long_text = sum(1 for c in chunks_out if c["kind"] == "text" and c["n_chars"] > CHUNK_SIZE)
-    long_rows = sum(1 for c in chunks_out if c["kind"] == "table" and c["n_chars"] > CHUNK_SIZE + 300)
-    print(f"Chunk văn bản vượt {CHUNK_SIZE} ký tự: {long_text} | chunk bảng rất dài (hàng quá to): {long_rows}")
+        # Chỉ kế thừa header từ trang ngay trước
+        # Không kế thừa nếu bị nhảy trang
+        if (
+            previous_page is None
+            or page != previous_page + 1
+        ):
+            carried_header = None
+
+        try:
+
+            page_chunks, new_header = process_document(
+                doc,
+                carried_header
+            )
+
+            chunks_out.extend(page_chunks)
+
+            carried_header = new_header
+            previous_page = page
+
+            print(
+                f"[OK] {source} - trang {page}: "
+                f"{len(page_chunks)} chunk"
+            )
+
+        except Exception as error:
+
+            failed += 1
+            carried_header = None
+            previous_page = page
+
+            print(
+                f"[ERROR] {source} - trang {page}: {error}"
+            )
+
+    # =========================
+    # 13. KIỂM TRA CHUNK
+    # =========================
+
+    chunk_ids = [
+        chunk["chunk_id"]
+        for chunk in chunks_out
+    ]
+
+    if len(chunk_ids) != len(set(chunk_ids)):
+        raise ValueError(
+            "Phát hiện chunk_id bị trùng."
+        )
+
+    # Kiểm tra giới hạn chunk văn bản
+    oversized_text = [
+        chunk for chunk in chunks_out
+        if (
+            chunk["kind"] == "text"
+            and chunk["n_chars"] > CHUNK_SIZE
+        )
+    ]
+
+    # Kiểm tra bảng có hàng vượt giới hạn
+    oversized_table = [
+        chunk for chunk in chunks_out
+        if (
+            chunk["kind"] == "table"
+            and chunk["n_chars"] > CHUNK_SIZE
+        )
+    ]
+
+    # =========================
+    # 14. GHI FILE JSON
+    # =========================
+
+    OUT_PATH.parent.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    temp_path = OUT_PATH.with_suffix(".json.tmp")
+
+    temp_path.write_text(
+        json.dumps(
+            chunks_out,
+            ensure_ascii=False,
+            indent=2
+        ),
+        encoding="utf-8"
+    )
+
+    temp_path.replace(OUT_PATH)
+
+    # =========================
+    # 15. THỐNG KÊ
+    # =========================
+
+    print("\n" + "=" * 60)
+    print("KẾT QUẢ CHIA CHUNK")
+    print("=" * 60)
+
+    print(f"Tổng số bản ghi trang: {len(docs)}")
+    print(f"Tổng số chunk: {len(chunks_out)}")
+    print(f"Số trang lỗi: {failed}")
+
+    if chunks_out:
+
+        sizes = [
+            chunk["n_chars"]
+            for chunk in chunks_out
+        ]
+
+        print(
+            f"Độ dài trung bình: "
+            f"{sum(sizes) / len(sizes):.1f} ký tự"
+        )
+
+        print(
+            f"Độ dài lớn nhất: {max(sizes)} ký tự"
+        )
+
+        print(
+            "Theo loại:",
+            dict(Counter(
+                chunk["kind"]
+                for chunk in chunks_out
+            ))
+        )
+
+        print("\nTheo tài liệu:")
+
+        for source, count in Counter(
+            chunk["source"]
+            for chunk in chunks_out
+        ).items():
+
+            print(f"  {source}: {count} chunk")
+
+    else:
+        print("CẢNH BÁO: Không tạo được chunk nào.")
+
+    print(
+        f"\nChunk văn bản vượt giới hạn: "
+        f"{len(oversized_text)}"
+    )
+
+    print(
+        f"Chunk bảng vượt giới hạn: "
+        f"{len(oversized_table)}"
+    )
+
+    print(f"\nĐã lưu tại: {OUT_PATH}")
 
 
 if __name__ == "__main__":
