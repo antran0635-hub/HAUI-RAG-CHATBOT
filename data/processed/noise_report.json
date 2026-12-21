@@ -1,0 +1,160 @@
+{
+  "total_removed": {
+    "page_number_line": 31,
+    "web_print_header": 6,
+    "emphasis_markup": 11348,
+    "empty_table_row": 0,
+    "html_br": 9415,
+    "nbsp": 0
+  },
+  "files": {
+    "Kết quả xét tuyển Đại học chính quy năm 2024.pdf": {
+      "pages": 2,
+      "chars_before": 6063,
+      "chars_after": 6030,
+      "removed": {
+        "page_number_line": 0,
+        "web_print_header": 1,
+        "emphasis_markup": 0,
+        "empty_table_row": 0,
+        "html_br": 0,
+        "nbsp": 0
+      },
+      "examples": {
+        "web_print_header": [
+          "17/08/2024 07:00:00 21913"
+        ]
+      }
+    },
+    "Kết quả xét tuyển đại học chính quy năm 2025.pdf": {
+      "pages": 6,
+      "chars_before": 8113,
+      "chars_after": 8063,
+      "removed": {
+        "page_number_line": 0,
+        "web_print_header": 1,
+        "emphasis_markup": 0,
+        "empty_table_row": 0,
+        "html_br": 0,
+        "nbsp": 0
+      },
+      "examples": {
+        "web_print_header": [
+          "22/08/2025 05:00:00 34721"
+        ]
+      }
+    },
+    "Kết quả xét tuyển đại học chính quy năm 2026.pdf": {
+      "pages": 6,
+      "chars_before": 10425,
+      "chars_after": 10376,
+      "removed": {
+        "page_number_line": 0,
+        "web_print_header": 1,
+        "emphasis_markup": 0,
+        "empty_table_row": 0,
+        "html_br": 0,
+        "nbsp": 0
+      },
+      "examples": {
+        "web_print_header": [
+          "10/08/2026 19:00:00 19928"
+        ]
+      }
+    },
+    "quy chế tuyển sinh năm 2026.pdf": {
+      "pages": 32,
+      "chars_before": 64620,
+      "chars_after": 63405,
+      "removed": {
+        "page_number_line": 31,
+        "web_print_header": 0,
+        "emphasis_markup": 260,
+        "empty_table_row": 0,
+        "html_br": 149,
+        "nbsp": 0
+      },
+      "examples": {
+        "page_number_line": [
+          "2",
+          "3",
+          "4"
+        ],
+        "emphasis_markup": [
+          "# **BỘ GIÁO DỤC VÀ ĐÀO TẠO CỘNG HÒA XÃ HỘI C",
+          "**BỘ GIÁO DỤC VÀ ĐÀO TẠO**\n\n# **CỘNG HÒA X",
+          "4. _Mã trường_ trong tuyển sinh là một mã quy ước gồm"
+        ]
+      }
+    },
+    "đề án tuyển sinh năm 2026.pdf": {
+      "pages": 94,
+      "chars_before": 136952,
+      "chars_after": 119922,
+      "removed": {
+        "page_number_line": 0,
+        "web_print_header": 1,
+        "emphasis_markup": 3440,
+        "empty_table_row": 0,
+        "html_br": 3215,
+        "nbsp": 0
+      },
+      "examples": {
+        "web_print_header": [
+          "14/03/2026 04:00:00 58473"
+        ],
+        "emphasis_markup": [
+          "**Thông tin tuyển sinh trình độ đại học nă",
+          "|**TT**|**Mã** **phương** **thức**| **Tên p",
+          "|**TT**|**Mã** **phương** **thức**| **Tên p"
+        ]
+      }
+    },
+    "Đề án tuyển sinh trình độ Đại học năm 2024.pdf": {
+      "pages": 130,
+      "chars_before": 205309,
+      "chars_after": 184305,
+      "removed": {
+        "page_number_line": 0,
+        "web_print_header": 1,
+        "emphasis_markup": 4955,
+        "empty_table_row": 0,
+        "html_br": 3441,
+        "nbsp": 0
+      },
+      "examples": {
+        "web_print_header": [
+          "21/03/2024 03:00:00 26397"
+        ],
+        "emphasis_markup": [
+          "**Đề án tuyển sinh trình độ Đại học năm 20",
+          "ĐH|440|410|298 9|\n|**Tổng** ĐH|**6.820**|**7.056**|**5.243**",
+          "|**TT**|**Lĩnh vực/ Ngành/ Tổ** **hợp xét t"
+        ]
+      }
+    },
+    "đề án tuyển sinh đại học năm 2025.pdf": {
+      "pages": 76,
+      "chars_before": 105100,
+      "chars_after": 91461,
+      "removed": {
+        "page_number_line": 0,
+        "web_print_header": 1,
+        "emphasis_markup": 2693,
+        "empty_table_row": 0,
+        "html_br": 2610,
+        "nbsp": 0
+      },
+      "examples": {
+        "web_print_header": [
+          "29/04/2025 07:00:00 28775"
+        ],
+        "emphasis_markup": [
+          "**Thông tin tuyển sinh đại học năm 2025**",
+          "c xét tuyển thẳng\n\n|**TT**|**Mã** **phương** **thức**| **Tên",
+          "|**TT**|**Mã** **phương**| **Tên         ph"
+        ]
+      }
+    }
+  }
+}

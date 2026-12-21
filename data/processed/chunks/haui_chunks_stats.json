@@ -1,0 +1,78 @@
+{
+  "parameters": {
+    "chunk_size": 400,
+    "overlap": 50,
+    "min_chars": 20,
+    "unit": "ký tự"
+  },
+  "n_documents": 346,
+  "n_chunks": 1769,
+  "n_score_chunks_merged": 247,
+  "table_blocks_replaced_by_sentences": 12,
+  "dropped_too_short": 2,
+  "overall": {
+    "n": 1769,
+    "min": 25,
+    "mean": 358.7,
+    "median": 341,
+    "p95": 604,
+    "max": 2132
+  },
+  "by_kind": {
+    "score_group": {
+      "n": 24,
+      "min": 264,
+      "mean": 501.5,
+      "median": 544.0,
+      "p95": 623,
+      "max": 713
+    },
+    "score_history": {
+      "n": 52,
+      "min": 89,
+      "mean": 106.2,
+      "median": 104.0,
+      "p95": 121,
+      "max": 185
+    },
+    "score_row": {
+      "n": 171,
+      "min": 122,
+      "mean": 182.6,
+      "median": 175,
+      "p95": 259,
+      "max": 270
+    },
+    "table": {
+      "n": 773,
+      "min": 67,
+      "mean": 476.7,
+      "median": 454,
+      "p95": 833,
+      "max": 2132
+    },
+    "text": {
+      "n": 749,
+      "min": 25,
+      "mean": 290.1,
+      "median": 306,
+      "p95": 389,
+      "max": 400
+    }
+  },
+  "by_doc_type": {
+    "ket_qua_xet_tuyen": 279,
+    "quy_che_tuyen_sinh": 241,
+    "de_an_tuyen_sinh": 1249
+  },
+  "by_source": {
+    "Kết quả xét tuyển Đại học chính quy năm 2024.pdf": 58,
+    "Kết quả xét tuyển đại học chính quy năm 2025.pdf": 75,
+    "Kết quả xét tuyển đại học chính quy năm 2026.pdf": 70,
+    "quy chế tuyển sinh năm 2026.pdf": 241,
+    "đề án tuyển sinh năm 2026.pdf": 404,
+    "Đề án tuyển sinh trình độ Đại học năm 2024.pdf": 547,
+    "đề án tuyển sinh đại học năm 2025.pdf": 298
+  },
+  "aggregated_score_chunks": 76
+}
