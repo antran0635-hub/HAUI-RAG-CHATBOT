@@ -32,12 +32,8 @@ class Source:
 
 
 def is_demo():
-    """Kiểm tra Ollama có hoạt động hay không."""
-    try:
-        pipeline.ollama.list()
-        return False
-    except Exception:
-        return True
+    """Kiểm tra Gemini API đã được cấu hình hay chưa."""
+    return pipeline.client is None
 
 
 def check_input(question):
@@ -48,9 +44,10 @@ def check_input(question):
     return None
 
 
-def retrieve(question, top_k=4):
-    """Truy xuất tài liệu từ Vector Database."""
-    return pipeline.retrieve(question, k=top_k)
+def retrieve(question, top_k=6, history=None):
+    """Truy xuất tài liệu từ Vector Database (có viết lại câu hỏi theo ngữ cảnh)."""
+    standalone_q = pipeline.rewrite_question(question, history)
+    return pipeline.retrieve(standalone_q, k=top_k)
 
 
 def relevant(result):
@@ -76,8 +73,8 @@ def relevant(result):
     return sources
 
 
-def stream_answer(question, sources, model):
-    """Sinh câu trả lời dạng streaming bằng Ollama."""
+def stream_answer(question, sources, model, history=None):
+    """Sinh câu trả lời dạng streaming bằng Google Gemini API."""
 
     if not sources:
         yield REFUSAL
@@ -106,31 +103,25 @@ def stream_answer(question, sources, model):
         source.text for source in sources
     )
 
-    messages = [
-        {
-            "role": "system",
-            "content": pipeline.SYSTEM
-        },
-        {
-            "role": "user",
-            "content": (
-                f"{note}"
-                f"TÀI LIỆU:\n{context}\n\n"
-                f"CÂU HỎI: {question}"
-            )
-        }
-    ]
+    history_text = ""
+    if history:
+        recent = [
+            f"{'Người dùng' if m['role'] == 'user' else 'Trợ lý'}: {m['content']}"
+            for m in history[-4:]
+            if m.get("content")
+        ]
+        if recent:
+            history_text = "LỊCH SỬ HỘI THOẠI GẦN ĐÂY:\n" + "\n".join(recent) + "\n\n"
 
-    # Sinh câu trả lời theo từng phần.
+    user_prompt = (
+        f"{note}"
+        f"{history_text}"
+        f"<CONTEXT>\n{context}\n</CONTEXT>\n\n"
+        f"CÂU HỎI: {question}"
+    )
+
+    # Sinh câu trả lời theo từng phần bằng Google Gemini API.
     try:
-        for chunk in pipeline.ollama.chat(
-            model=model,
-            messages=messages,
-            stream=True
-        ):
-            content = chunk["message"]["content"]
-            if content:
-                yield content
-
+        yield from pipeline.stream_gemini(user_prompt, model=model)
     except Exception as error:
-        yield f"\nLỗi khi gọi mô hình Ollama: {error}"
+        yield f"\nLỗi khi gọi mô hình Gemini: {error}"

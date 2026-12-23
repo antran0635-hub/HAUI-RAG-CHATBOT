@@ -42,20 +42,24 @@ with st.sidebar:
             st.session_state.pending = q
 
     st.subheader("Cài đặt")
-    model = st.selectbox("Mô hình LLM", ["qwen2.5:7b", "phogpt"], index=0)
-    top_k = st.slider("Top-k đoạn truy xuất", 1, 8, 4)
+    model = st.selectbox(
+        "Mô hình LLM",
+        ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"],
+        index=0,
+    )
+    top_k = st.slider("Top-k đoạn truy xuất", 1, 10, 6)
     show_sources = st.checkbox("Hiển thị nguồn trích dẫn", value=True)
 
     st.divider()
-    st.caption("Chạy 100% local · Dữ liệu: tuyensinh.haui.edu.vn")
+    st.caption("Dữ liệu: tuyensinh.haui.edu.vn")
 
 # ------------------------------------------------------------------ header
 col1, col2 = st.columns([4, 1])
 col1.header("Trợ lý tư vấn tuyển sinh HaUI")
 if rag.is_demo():
-    col2.warning("DEMO mode", icon="⚠️")
+    col2.warning("Chưa sẵn sàng", icon="⚠️")
 else:
-    col2.success("Local LLM sẵn sàng", icon="✅")
+    col2.success("Sẵn sàng", icon="✅")
 
 
 def render_sources(sources):
@@ -85,11 +89,12 @@ if question:
         st.markdown(question)
 
     with st.chat_message("assistant"):
+        history = st.session_state.messages[:-1]
         sources = []
         refusal = rag.check_input(question)  # guardrail lớp 1
         if refusal is None:
             with st.spinner("Đang tìm trong tài liệu tuyển sinh..."):
-                sources = rag.relevant(rag.retrieve(question, top_k))  # lớp 2
+                sources = rag.relevant(rag.retrieve(question, top_k, history=history))  # lớp 2
         if refusal is None and not sources:
             refusal = rag.REFUSAL
 
@@ -97,7 +102,7 @@ if question:
             answer = refusal
             st.markdown(answer)
         else:
-            answer = st.write_stream(rag.stream_answer(question, sources, model))  # lớp 3: prompt
+            answer = st.write_stream(rag.stream_answer(question, sources, model, history=history))  # lớp 3: prompt
             if show_sources:
                 render_sources(sources)
 
